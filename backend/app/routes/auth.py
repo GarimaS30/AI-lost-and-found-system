@@ -21,8 +21,17 @@ def signup(user: SignupSchema, db: Session = Depends(get_db)):
     if existing_user:
         raise HTTPException(status_code=400, detail="User already exists")
 
+    # role validation
     if user.role not in ["admin", "student", "faculty"]:
         raise HTTPException(status_code=400, detail="Invalid role")
+
+    # email restriction for student/faculty
+    if user.role in ["student", "faculty"]:
+        if not user.email.endswith("@chitkara.edu.in"):
+            raise HTTPException(
+                status_code=400,
+                detail="Please use your college email ending with @chitkara.edu.in"
+            )
 
     if user.role in ["student", "faculty"]:
         if not user.email.endswith("@chitkara.edu.in"):
@@ -48,15 +57,35 @@ def login(user: LoginSchema, db: Session = Depends(get_db)):
 
     db_user = db.query(User).filter(User.email == user.email).first()
 
+    # 1. user exists check
     if not db_user:
         raise HTTPException(status_code=404, detail="User not found")
 
+    # 2. role check
     if db_user.role != user.role:
         raise HTTPException(status_code=400, detail="Role mismatch")
 
+    # 3. account verification check
+    if not db_user.is_verified:
+        raise HTTPException(
+            status_code=403,
+            detail="Account not verified. Please verify OTP first."
+        )
+
+    # 4. password check
     if not verify_password(user.password, db_user.password):
+        db_user.login_attempts += 1
+        db.commit()
+
+        if db_user.login_attempts > 5:
+            raise HTTPException(status_code=403, detail="Account locked due to too many attempts")
+
         raise HTTPException(status_code=400, detail="Invalid password")
 
+    # 5. reset login attempts on success
+    db_user.login_attempts = 0
+
+    # 6. generate OTP
     otp = generate_otp()
 
     db_user.otp = otp
@@ -64,10 +93,12 @@ def login(user: LoginSchema, db: Session = Depends(get_db)):
 
     db.commit()
 
+    # 7. send OTP
     send_email(db_user.email, otp)
 
-    return {"message": "OTP sent to email. Verify to complete login"}
-
+    return {
+        "message": "OTP sent to email. Verify to complete login"
+    }
 
 # ---------------- VERIFY OTP ----------------
 @router.post("/verify-otp")

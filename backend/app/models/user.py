@@ -18,5 +18,6 @@ class User(Base):
     otp_expiry = Column(DateTime, nullable=True)
 
     is_verified = Column(Boolean, default=False)
+    login_attempts = Column(Integer, default=0)
 
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
